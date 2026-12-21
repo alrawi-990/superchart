@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI SuperChart: XAUUSD</title>
+<title>AI MOHANAD</title>
 <style>
 :root{--bg:#0a0d12;--pan:#10151d;--line:#1d2531;--tx:#d7dde6;--mut:#7d8898;--up:#2bc4a8;--dn:#f0594f;--bl:#4aa8ff;--gold:#e8b94a}
 *{box-sizing:border-box}
@@ -32,6 +32,8 @@ dialog{background:var(--pan);color:var(--tx);border:1px solid var(--line);border
 dialog::backdrop{background:#000a}
 dialog label{display:block;margin:10px 0 4px;font-size:13px}
 dialog input{width:100%;direction:ltr;background:#0d1219;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:8px}
+.tf{direction:ltr;display:flex;gap:4px}
+#bto{white-space:pre-line;font-size:12.5px;line-height:1.7;color:#b6c0cd}
 .ew{background:#0d1219;border:1px solid #3a2a55;border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px}
 #ewi{white-space:pre-line;font-size:12.5px;line-height:1.7;color:#b6c0cd}
 .bar{height:6px;background:#1d2531;border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#2bc4a8,#b57bff);width:0}
@@ -41,7 +43,7 @@ main{overflow:auto}
 </head>
 <body>
 <header>
-  <span class="brand">AI SuperChart</span>
+  <span class="brand">AI MOHANAD</span>
   <div class="tf" id="tfs"></div>
   <select id="src" aria-label="مصدر البيانات">
     <option value="binance">Binance PAXG (لحظي)</option>
@@ -67,6 +69,10 @@ main{overflow:auto}
       <div id="ewi">-</div>
       <div class="bar"><i id="ewb"></i></div>
       <div class="note" id="ewc"></div>
+    </div>
+    <div class="ew">
+      <div class="row"><b>اختبار الأداء</b><button id="bt">تشغيل</button></div>
+      <div id="bto">يختبر إشارات EMA+BOS وخطط الموجات على بيانات تاريخية للإطار المختار.</div>
     </div>
     <button id="go">تحليل بواسطة Claude</button>
     <div class="note">التوقيت: العراق (UTC+3). التحليل أداة مساعدة وليس نصيحة مالية.</div>
@@ -108,7 +114,8 @@ function ema(c,n){const k=2/(n+1);let e=null;return c.map(x=>{e=e===null?x.close
 function atr(c,n=14){const t=[];for(let i=Math.max(1,c.length-n);i<c.length;i++){t.push(Math.max(c[i].high-c[i].low,Math.abs(c[i].high-c[i-1].close),Math.abs(c[i].low-c[i-1].close)))}return t.reduce((a,b)=>a+b,0)/t.length}
 
 // swing highs/lows (3 bars each side) + BOS and trend-aligned signals
-function structure(c){
+function structure(c,A,B,all){
+  A=A||S.a21;B=B||S.a50;
   const L=3,m=[];let sh=null,sl=null,lastH=null,lastL=null;
   for(let i=0;i<c.length;i++){
     const p=i-L;
@@ -120,13 +127,13 @@ function structure(c){
       if(h){sh=c[p].high;lastH=sh}
       if(l){sl=c[p].low;lastL=sl}
     }
-    const up=S.a21[i]&&S.a21[i].value>S.a50[i].value;
+    const up=A[i]&&A[i].value>B[i].value;
     if(sh!==null&&c[i].close>sh){
       m.push({time:c[i].time,position:'belowBar',color:'#2bc4a8',shape:up?'arrowUp':'circle',text:up?'BUY':'BOS'});sh=null}
     else if(sl!==null&&c[i].close<sl){
       m.push({time:c[i].time,position:'aboveBar',color:'#f0594f',shape:!up?'arrowDown':'circle',text:!up?'SELL':'BOS'});sl=null}
   }
-  return{m:m.slice(-45),lastH,lastL};
+  return{m:all?m:m.slice(-45),lastH,lastL};
 }
 
 // Elliott impulse: rule checks (s=+1 bullish, -1 bearish) + Fibonacci hits
@@ -186,7 +193,7 @@ function elliott(c){
   return null;
 }
 function showEW(){
-  const e=S.ew,key=e?JSON.stringify([e.pts,e.n,e.tg.map(t=>f2(t[1]))]):'';
+  const e=S.ew,key=e?JSON.stringify([e.pts,e.n,e.tg.map(t=>f2(t[1]))]):'none';
   if(key===S.ewKey)return;S.ewKey=key;
   S.wl.forEach(l=>cs.removePriceLine(l));S.wl=[];
   if(!e){lw.setData([]);$('#ewt').textContent='-';$('#ewt').className='badge range';
@@ -293,6 +300,78 @@ async function start(){
   }catch(e){$('#st').textContent='خطأ: '+e.message}
 }
 
+// backtest
+const sleep=()=>new Promise(r=>setTimeout(r,0));
+function atrAt(c,i,n=14){let s=0,k=0;for(let j=Math.max(1,i-n+1);j<=i;j++){s+=Math.max(c[j].high-c[j].low,Math.abs(c[j].high-c[j-1].close),Math.abs(c[j].low-c[j-1].close));k++}return s/k}
+function trade(c,j0,d,entry,sl,tp,limit){
+  const risk=(entry-sl)*d,rew=(tp-entry)*d;
+  if(!(risk>0&&rew>0))return null;
+  let j=j0,filled=!limit;
+  if(limit){for(;j<Math.min(c.length,j0+40);j++){if(c[j].low<=entry&&c[j].high>=entry){filled=true;break}}if(!filled)return null}
+  for(let k=j;k<Math.min(c.length,j+150);k++){
+    const hs=d>0?c[k].low<=sl:c[k].high>=sl,ht=d>0?c[k].high>=tp:c[k].low<=tp;
+    if(hs)return -1;if(ht)return rew/risk;
+  }
+  return (c[Math.min(c.length-1,j+149)].close-entry)*d/risk;
+}
+function btEMA(c){
+  const A=ema(c,21),B=ema(c,50),m=structure(c,A,B,true).m,idx=new Map(c.map((x,i)=>[x.time,i])),R=[];
+  for(const s of m){
+    if(s.text!=='BUY'&&s.text!=='SELL')continue;
+    const i=idx.get(s.time);if(i<60||i+2>=c.length)continue;
+    const d=s.text==='BUY'?1:-1,a=atrAt(c,i),e=c[i+1].open;
+    const r=trade(c,i+1,d,e,e-d*1.5*a,e+d*3*a,false);
+    if(r!==null)R.push(r);
+  }
+  return R;
+}
+async function btEW(c){
+  const R=[];let last='';
+  for(let i=120;i<c.length-2;i+=3){
+    const e=elliott(c.slice(Math.max(0,i-300),i+1));
+    if(!e)continue;
+    const key=JSON.stringify([e.pts.map(p=>p.time),e.n]);
+    if(key===last)continue;last=key;
+    const p=e.plan,d=p.tp>p.entry?1:-1,en=p.mkt?c[i+1].open:p.entry;
+    const r=trade(c,i+1,d,en,p.sl,p.tp,!p.mkt);
+    if(r!==null)R.push(r);
+    if(i%300===0)await sleep();
+  }
+  return R;
+}
+function stat(name,R){
+  if(!R.length)return name+': لا صفقات.';
+  const n=R.length,w=R.filter(x=>x>0).length,net=R.reduce((a,b)=>a+b,0);
+  const gp=R.filter(x=>x>0).reduce((a,b)=>a+b,0),gl=-R.filter(x=>x<0).reduce((a,b)=>a+b,0);
+  let cu=0,pk=0,dd=0;R.forEach(x=>{cu+=x;pk=Math.max(pk,cu);dd=Math.max(dd,pk-cu)});
+  return name+': '+n+' صفقة | نجاح '+Math.round(w/n*100)+'% | صافي '+net.toFixed(1)+'R | متوسط '+(net/n).toFixed(2)+'R | PF '+(gl?(gp/gl).toFixed(2):'∞')+' | أقصى تراجع '+dd.toFixed(1)+'R'+(n<30?' (عينة صغيرة)':'');
+}
+async function loadHist(){
+  if(S.src==='binance'){
+    let all=[],end=Date.now();
+    for(let k=0;k<5;k++){
+      const r=await fetch('https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval='+S.tf+'&limit=1000&endTime='+end);
+      const j=await r.json();if(!Array.isArray(j)||!j.length)break;
+      all=j.map(mapB).concat(all);end=j[0][0]-1;
+    }
+    return all;
+  }
+  return loadTD(5000);
+}
+async function runBT(){
+  const b=$('#bt'),o=$('#bto');b.disabled=true;o.textContent='جارٍ جلب البيانات التاريخية…';
+  try{
+    const c=await loadHist();await sleep();
+    if(c.length<300)throw Error('بيانات غير كافية');
+    const dt=t=>new Date((t-TZ)*1000).toISOString().slice(0,10);
+    o.textContent='جارٍ الاختبار على '+c.length+' شمعة…';await sleep();
+    const a=btEMA(c);o.textContent='جارٍ اختبار الموجات…';await sleep();
+    const w=await btEW(c);
+    o.textContent='الإطار '+S.tf+' | '+dt(c[0].time)+' إلى '+dt(c[c.length-1].time)+' ('+c.length+' شمعة)\n'+stat('EMA+BOS',a)+'\n'+stat('خطط الموجات',w)+'\nR = وحدة المخاطرة. بدون سبريد أو عمولة، وبيانات PAXG لا XAUUSD، والأداء السابق لا يضمن المستقبل.';
+  }catch(e){o.textContent='تعذر الاختبار: '+e.message}
+  b.disabled=false;
+}
+
 // UI
 Object.keys(TD).forEach(t=>{const b=document.createElement('button');b.textContent=t;b.dataset.t=t;
   b.onclick=()=>{S.tf=t;mark();start()};$('#tfs').appendChild(b)});
@@ -301,6 +380,7 @@ $('#src').onchange=e=>{S.src=e.target.value;start()};
 $('#cfg').onclick=()=>{$('#k1').value=LS('tk');$('#k2').value=LS('ak');$('#dlg').showModal()};
 $('#save').onclick=()=>{SV('tk',$('#k1').value.trim());SV('ak',$('#k2').value.trim());setTimeout(start,50)};
 $('#go').onclick=askClaude;
+$('#bt').onclick=runBT;
 setInterval(()=>{if(S.c.length>60&&!$('#go').disabled&&$('#st').textContent!=='Claude')show(localAnalysis(),'قواعد')},30000);
 mark();start();
 </script>
