@@ -281,20 +281,37 @@ function smcDraw(){
   if(S.L.pd){const d=pdl(c);if(d)[['PDH',d.h],['PDL',d.l]].forEach(([t,p])=>
     S.pl.push(cs.createPriceLine({price:p,color:'#8892a6',lineWidth:1,lineStyle:1,title:t})))}
 }
+function heavy(){
+  const c=S.c;if(!c.length)return;
+  S.st=structure(c);S.ew=elliott(c);
+  const M=[];if(S.L.bos)M.push(...S.st.m);if(S.L.ew&&S.ew)M.push(...S.ew.marks);if(S.L.swp)M.push(...sweeps(c));
+  cs.setMarkers(M.sort((a,b)=>a.time-b.time));showEW();smcDraw();
+}
 function draw(){
   const c=S.c;if(!c.length)return;
   S.a21=ema(c,21);S.a50=ema(c,50);
   cs.setData(c);l21.setData(S.a21);l50.setData(S.a50);
   l21.applyOptions({visible:!!S.L.ema});l50.applyOptions({visible:!!S.L.ema});lw.applyOptions({visible:!!S.L.ew});
-  S.st=structure(c);S.ew=elliott(c);
-  const M=[];if(S.L.bos)M.push(...S.st.m);if(S.L.ew&&S.ew)M.push(...S.ew.marks);if(S.L.swp)M.push(...sweeps(c));
-  cs.setMarkers(M.sort((a,b)=>a.time-b.time));showEW();smcDraw();
+  heavy();
   $('#px').textContent=f2(c[c.length-1].close);
 }
+// live tick: cheap incremental update; heavy analytics at most once per second
 function upd(x){
   const c=S.c,last=c[c.length-1];
-  if(last&&last.time===x.time)c[c.length-1]=x;else if(!last||x.time>last.time)c.push(x);
-  if(!S.t)S.t=setTimeout(()=>{S.t=0;draw()},200);
+  let nw=false;
+  if(last&&last.time===x.time)c[c.length-1]=x;
+  else if(!last||x.time>last.time){c.push(x);nw=true}
+  else return;
+  cs.update(x);
+  const n=c.length-1;
+  if(S.a21.length>=n){
+    [[S.a21,2/22,l21],[S.a50,2/51,l50]].forEach(([A,k,ln])=>{
+      const pv=A[n-1]?A[n-1].value:x.close,v={time:x.time,value:x.close*k+pv*(1-k)};
+      A[n]=v;ln.update(v)});
+  }
+  $('#px').textContent=f2(x.close);
+  if(nw){if(S.t)clearTimeout(S.t);S.t=0;heavy()}
+  else if(!S.t)S.t=setTimeout(()=>{S.t=0;heavy()},1000);
 }
 
 // rule-based analysis (works without any key)
@@ -355,9 +372,18 @@ async function loadBinance(){
   const j=await r.json();if(!Array.isArray(j))throw Error(j.msg||'استجابة غير متوقعة');return j.map(mapB);
 }
 function wsBinance(){
+  const f=S.src==='bfut',sym=f?'xauusdt':'paxgusdt',host=f?'wss://fstream.binance.com':'wss://stream.binance.com:9443';
+  const tfs={'1m':60,'5m':300,'15m':900,'1h':3600}[S.tf];
   try{
-    S.ws=new WebSocket(S.src==='bfut'?'wss://fstream.binance.com/ws/xauusdt@kline_'+S.tf:'wss://stream.binance.com:9443/ws/paxgusdt@kline_'+S.tf);
-    S.ws.onmessage=e=>{const k=JSON.parse(e.data).k;if(!k)return;S.last=Date.now();upd({time:k.t/1000+TZ,open:+k.o,high:+k.h,low:+k.l,close:+k.c})};
+    S.ws=new WebSocket(host+'/stream?streams='+sym+'@kline_'+S.tf+'/'+sym+'@aggTrade');
+    S.ws.onmessage=e=>{
+      const d=JSON.parse(e.data).data;if(!d)return;S.last=Date.now();
+      if(d.e==='kline'){const k=d.k;upd({time:k.t/1000+TZ,open:+k.o,high:+k.h,low:+k.l,close:+k.c})}
+      else if(d.e==='aggTrade'){
+        const l=S.c[S.c.length-1],p=+d.p;
+        if(l&&d.T/1000+TZ<l.time+tfs)upd({time:l.time,open:l.open,high:Math.max(l.high,p),low:Math.min(l.low,p),close:p});
+      }
+    };
   }catch(e){}
 }
 function pollRest(){
