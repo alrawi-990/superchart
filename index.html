@@ -52,6 +52,7 @@ main{overflow:auto}
   </select>
   <button id="cfg">الإعدادات</button>
   <span class="price" id="px">-</span>
+  <span class="note" id="ws"></span>
 </header>
 <main>
   <div id="chart"></div>
@@ -98,7 +99,7 @@ if(!window.LightweightCharts){$('#why').textContent='تعذر تحميل مكت�
 const LS=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
 const SV=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 const TZ=10800, TD={'1m':'1min','5m':'5min','15m':'15min','1h':'1h'};
-const S={tf:'5m',src:'bfut',c:[],ws:null,poll:null,lines:[],a21:[],a50:[],wl:[],ewKey:'',ew:null};
+const S={tf:'5m',src:'bfut',c:[],ws:null,poll:null,last:0,last2:0,lines:[],a21:[],a50:[],wl:[],ewKey:'',ew:null};
 
 const chart=LightweightCharts.createChart($('#chart'),{autoSize:true,
   layout:{background:{color:'#0a0d12'},textColor:'#7d8898'},
@@ -280,8 +281,17 @@ async function loadBinance(){
   const j=await r.json();if(!Array.isArray(j))throw Error(j.msg||'استجابة غير متوقعة');return j.map(mapB);
 }
 function wsBinance(){
-  S.ws=new WebSocket(S.src==='bfut'?'wss://fstream.binance.com/ws/xauusdt@kline_'+S.tf:'wss://stream.binance.com:9443/ws/paxgusdt@kline_'+S.tf);
-  S.ws.onmessage=e=>{const k=JSON.parse(e.data).k;upd({time:k.t/1000+TZ,open:+k.o,high:+k.h,low:+k.l,close:+k.c})};
+  try{
+    S.ws=new WebSocket(S.src==='bfut'?'wss://fstream.binance.com/ws/xauusdt@kline_'+S.tf:'wss://stream.binance.com:9443/ws/paxgusdt@kline_'+S.tf);
+    S.ws.onmessage=e=>{const k=JSON.parse(e.data).k;if(!k)return;S.last=Date.now();upd({time:k.t/1000+TZ,open:+k.o,high:+k.h,low:+k.l,close:+k.c})};
+  }catch(e){}
+}
+function pollRest(){
+  S.poll2=setInterval(async()=>{
+    if(Date.now()-S.last<3000)return;
+    try{const r=await fetch(base()+'&interval='+S.tf+'&limit=2');const j=await r.json();
+      if(Array.isArray(j)){j.map(mapB).forEach(upd);S.last2=Date.now()}}catch(e){}
+  },2000);
 }
 async function loadTD(n){
   const key=LS('tk');if(!key)throw Error('أدخل مفتاح Twelve Data من الإعدادات');
@@ -292,14 +302,14 @@ async function loadTD(n){
 
 async function start(){
   if(S.ws){S.ws.onclose=null;S.ws.close();S.ws=null}
-  clearInterval(S.poll);S.c=[];
+  clearInterval(S.poll);clearInterval(S.poll2);S.last=0;S.last2=0;S.c=[];
   $('#st').textContent='جارٍ التحميل…';
   try{
     S.c=await(S.src!=='twelve'?loadBinance():loadTD(500));
     draw();chart.timeScale().fitContent();
     show(localAnalysis(),'قواعد');
-    if(S.src!=='twelve'){wsBinance()}
-    else S.poll=setInterval(async()=>{try{(await loadTD(3)).forEach(upd)}catch(e){}},S.tf==='1h'?300000:120000);
+    if(S.src!=='twelve'){wsBinance();pollRest()}
+    else S.poll=setInterval(async()=>{try{(await loadTD(3)).forEach(upd);S.last2=Date.now()}catch(e){}},S.tf==='1h'?300000:120000);
   }catch(e){if(S.src==='bfut'){S.src='binance';$('#src').value='binance';return start()}$('#st').textContent='خطأ: '+e.message}
 }
 
@@ -385,6 +395,11 @@ $('#save').onclick=()=>{SV('tk',$('#k1').value.trim());SV('ak',$('#k2').value.tr
 $('#go').onclick=askClaude;
 $('#bt').onclick=runBT;
 setInterval(()=>{if(S.c.length>60&&!$('#go').disabled&&$('#st').textContent!=='Claude')show(localAnalysis(),'قواعد')},30000);
+setInterval(()=>{
+  const a=Date.now()-S.last,b=Date.now()-S.last2,lim=S.src==='twelve'?300000:6000,el=$('#ws');
+  el.textContent=a<3000?'● مباشر':b<lim?'● تحديث دوري':'● لا بيانات';
+  el.style.color=a<3000?'var(--up)':b<lim?'var(--gold)':'var(--dn)';
+},1000);
 mark();start();
 </script>
 </body>
