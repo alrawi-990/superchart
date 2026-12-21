@@ -37,6 +37,8 @@ dialog input{width:100%;direction:ltr;background:#0d1219;color:var(--tx);border:
 .ew{background:#0d1219;border:1px solid #3a2a55;border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px}
 #ewi{white-space:pre-line;font-size:12.5px;line-height:1.7;color:#b6c0cd}
 .bar{height:6px;background:#1d2531;border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#2bc4a8,#b57bff);width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button.on{background:var(--bl);color:#04121f;border-color:var(--bl);font-weight:700}
 main{overflow:auto}
 @media(min-width:900px){main{flex-direction:row;overflow:hidden}aside{width:340px;border-top:0;border-inline-start:1px solid var(--line);overflow-y:auto}}
 </style>
@@ -66,6 +68,11 @@ main{overflow:auto}
       <div><small>R:R</small><span id="rr">-</span></div>
     </div>
     <div id="why"></div>
+    <div class="ew">
+      <div class="row"><b>الطبقات</b></div>
+      <div class="chips" id="lyr"></div>
+      <div class="note">OB: خط سميك (أخضر صاعد، أحمر هابط). FVG: متقطع (أزرق صاعد، برتقالي هابط). SWP: سحب سيولة.</div>
+    </div>
     <div class="ew">
       <div class="row"><b>AI ElliottWave</b><span class="badge range" id="ewt">-</span></div>
       <div id="ewi">-</div>
@@ -99,7 +106,7 @@ if(!window.LightweightCharts){$('#why').textContent='تعذر تحميل مكت�
 const LS=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
 const SV=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 const TZ=10800, TD={'1m':'1min','5m':'5min','15m':'15min','1h':'1h'};
-const S={tf:'5m',src:'bfut',c:[],ws:null,poll:null,last:0,last2:0,lines:[],a21:[],a50:[],wl:[],ewKey:'',ew:null};
+const S={tf:'5m',src:'bfut',c:[],ws:null,poll:null,last:0,last2:0,zs:[],pl:[],zk:'',lines:[],a21:[],a50:[],wl:[],ewKey:'',ew:null};
 
 const chart=LightweightCharts.createChart($('#chart'),{autoSize:true,
   layout:{background:{color:'#0a0d12'},textColor:'#7d8898'},
@@ -195,13 +202,13 @@ function elliott(c){
   return null;
 }
 function showEW(){
-  const e=S.ew,key=e?JSON.stringify([e.pts,e.n,e.tg.map(t=>f2(t[1]))]):'none';
+  const e=S.ew,key=(e?JSON.stringify([e.pts,e.n,e.tg.map(t=>f2(t[1]))]):'none')+S.L.ew;
   if(key===S.ewKey)return;S.ewKey=key;
   S.wl.forEach(l=>cs.removePriceLine(l));S.wl=[];
   if(!e){lw.setData([]);$('#ewt').textContent='-';$('#ewt').className='badge range';
     $('#ewi').textContent='لا توجد بنية موجية واضحة الآن.';$('#ewb').style.width='0';$('#ewc').textContent='';return}
-  lw.setData(e.pts);
-  e.tg.forEach(([t,v])=>S.wl.push(cs.createPriceLine({price:v,color:'#b57bff',lineWidth:1,lineStyle:3,title:t})));
+  lw.setData(S.L.ew?e.pts:[]);
+  if(S.L.ew)e.tg.forEach(([t,v])=>S.wl.push(cs.createPriceLine({price:v,color:'#b57bff',lineWidth:1,lineStyle:3,title:t})));
   const pl=e.plan,rr=Math.abs(pl.tp-pl.entry)/Math.abs(pl.entry-pl.sl);
   $('#ewt').textContent='Impulse '+(e.s>0?'صاعدة':'هابطة');$('#ewt').className='badge '+(e.s>0?'up':'down');
   $('#ewi').textContent=e.wave+'\n'+e.tg.map(t=>t[0]+' ← '+f2(t[1])).join('\n')+
@@ -209,12 +216,79 @@ function showEW(){
   $('#ewb').style.width=e.conf+'%';
   $('#ewc').textContent='ثقة الموجة '+e.conf+'% (قواعد فيبوناتشي المتحققة: '+e.hits+'). العد اجتهادي وقد يتغير مع الشموع الجديدة.';
 }
+// SMC layers: FVG, order blocks, sweeps, previous-day high/low
+function fvgs(c,a){
+  const Z=[];
+  for(let i=2;i<c.length;i++){
+    const u=c[i].low-c[i-2].high,d=c[i-2].low-c[i].high;
+    if(u>.3*a)Z.push({d:1,t:c[i-1].time,hi:c[i].low,lo:c[i-2].high,i});
+    else if(d>.3*a)Z.push({d:-1,t:c[i-1].time,hi:c[i-2].low,lo:c[i].high,i});
+  }
+  return Z.filter(z=>{for(let k=z.i+1;k<c.length;k++){if(z.d>0&&c[k].close<z.lo)return false;if(z.d<0&&c[k].close>z.hi)return false}return true});
+}
+function obs(c,m){
+  const idx=new Map(c.map((x,i)=>[x.time,i])),M=new Map();
+  for(const s of m){
+    const bi=idx.get(s.time);if(bi==null)continue;
+    const d=s.position==='belowBar'?1:-1;
+    for(let k=bi-1;k>=Math.max(0,bi-25);k--){
+      const ok=d>0?c[k].close<c[k].open:c[k].close>c[k].open;
+      if(ok){M.set(k,{d,t:c[k].time,hi:c[k].high,lo:c[k].low,bi});break}
+    }
+  }
+  return [...M.values()].filter(z=>{
+    for(let k=z.bi+1;k<c.length;k++){if(z.d>0&&c[k].close<z.lo)return false;if(z.d<0&&c[k].close>z.hi)return false}
+    return true}).sort((x,y)=>x.t-y.t);
+}
+function sweeps(c){
+  const L=3,m=[];let sh=null,sl=null;
+  for(let i=0;i<c.length;i++){
+    const p=i-L;
+    if(p>=L){let h=true,l=true;
+      for(let j=1;j<=L;j++){
+        if(c[p].high<=c[p-j].high||c[p].high<=c[p+j].high)h=false;
+        if(c[p].low>=c[p-j].low||c[p].low>=c[p+j].low)l=false;
+      }
+      if(h)sh=c[p].high;if(l)sl=c[p].low;
+    }
+    if(sh!==null&&c[i].high>sh&&c[i].close<sh){m.push({time:c[i].time,position:'aboveBar',color:'#e8b94a',shape:'square',text:'SWP'});sh=null}
+    else if(sl!==null&&c[i].low<sl&&c[i].close>sl){m.push({time:c[i].time,position:'belowBar',color:'#e8b94a',shape:'square',text:'SWP'});sl=null}
+  }
+  return m.slice(-12);
+}
+function pdl(c){
+  const day=t=>Math.floor((t-TZ)/86400),d0=day(c[c.length-1].time);
+  let h=-Infinity,l=Infinity,f=false;
+  for(const x of c){if(day(x.time)===d0-1){h=Math.max(h,x.high);l=Math.min(l,x.low);f=true}}
+  return f?{h,l}:null;
+}
+function smcDraw(){
+  const c=S.c,key=c.length+':'+c[c.length-1].time+':'+[S.L.fvg,S.L.ob,S.L.pd].join('');
+  if(key===S.zk)return;S.zk=key;
+  S.zs.forEach(x=>chart.removeSeries(x));S.zs=[];
+  S.pl.forEach(l=>cs.removePriceLine(l));S.pl=[];
+  if(c.length<60)return;
+  const a=atr(c),last=c[c.length-1].time;
+  const box=(t,hi,lo,col,w,st)=>{if(t>=last)return;[hi,lo].forEach(p=>{
+    const x=chart.addLineSeries({color:col,lineWidth:w,lineStyle:st,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+    x.setData([{time:t,value:p},{time:last,value:p}]);S.zs.push(x)})};
+  if(S.L.fvg){const F=fvgs(c,a);
+    F.filter(z=>z.d>0).slice(-4).forEach(z=>box(z.t,z.hi,z.lo,'#4aa8ff',1,2));
+    F.filter(z=>z.d<0).slice(-4).forEach(z=>box(z.t,z.hi,z.lo,'#ff9f43',1,2))}
+  if(S.L.ob){const O=obs(c,structure(c,S.a21,S.a50,true).m);
+    O.filter(z=>z.d>0).slice(-3).forEach(z=>box(z.t,z.hi,z.lo,'#2bc4a8',2,0));
+    O.filter(z=>z.d<0).slice(-3).forEach(z=>box(z.t,z.hi,z.lo,'#f0594f',2,0))}
+  if(S.L.pd){const d=pdl(c);if(d)[['PDH',d.h],['PDL',d.l]].forEach(([t,p])=>
+    S.pl.push(cs.createPriceLine({price:p,color:'#8892a6',lineWidth:1,lineStyle:1,title:t})))}
+}
 function draw(){
   const c=S.c;if(!c.length)return;
   S.a21=ema(c,21);S.a50=ema(c,50);
   cs.setData(c);l21.setData(S.a21);l50.setData(S.a50);
+  l21.applyOptions({visible:!!S.L.ema});l50.applyOptions({visible:!!S.L.ema});lw.applyOptions({visible:!!S.L.ew});
   S.st=structure(c);S.ew=elliott(c);
-  cs.setMarkers(S.st.m.concat(S.ew?S.ew.marks:[]).sort((a,b)=>a.time-b.time));showEW();
+  const M=[];if(S.L.bos)M.push(...S.st.m);if(S.L.ew&&S.ew)M.push(...S.ew.marks);if(S.L.swp)M.push(...sweeps(c));
+  cs.setMarkers(M.sort((a,b)=>a.time-b.time));showEW();smcDraw();
   $('#px').textContent=f2(c[c.length-1].close);
 }
 function upd(x){
@@ -302,7 +376,7 @@ async function loadTD(n){
 
 async function start(){
   if(S.ws){S.ws.onclose=null;S.ws.close();S.ws=null}
-  clearInterval(S.poll);clearInterval(S.poll2);S.last=0;S.last2=0;S.c=[];
+  clearInterval(S.poll);clearInterval(S.poll2);S.last=0;S.last2=0;S.zk='';S.c=[];
   $('#st').textContent='جارٍ التحميل…';
   try{
     S.c=await(S.src!=='twelve'?loadBinance():loadTD(500));
@@ -386,6 +460,12 @@ async function runBT(){
 }
 
 // UI
+const LN=[['ema','EMA'],['bos','BOS'],['fvg','FVG'],['ob','OB'],['swp','Sweep'],['pd','PDH/PDL'],['ew','Elliott']];
+S.L={ema:1,bos:1,fvg:1,ob:1,swp:1,pd:1,ew:1};
+try{Object.assign(S.L,JSON.parse(LS('lyr')||'{}'))}catch(e){}
+LN.forEach(([k,n])=>{const b=document.createElement('button');b.textContent=n;b.className=S.L[k]?'on':'';
+  b.onclick=()=>{S.L[k]=S.L[k]?0:1;b.classList.toggle('on',!!S.L[k]);SV('lyr',JSON.stringify(S.L));S.zk='';S.ewKey='';draw()};
+  $('#lyr').appendChild(b)});
 Object.keys(TD).forEach(t=>{const b=document.createElement('button');b.textContent=t;b.dataset.t=t;
   b.onclick=()=>{S.tf=t;mark();start()};$('#tfs').appendChild(b)});
 function mark(){document.querySelectorAll('#tfs button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tf))}
